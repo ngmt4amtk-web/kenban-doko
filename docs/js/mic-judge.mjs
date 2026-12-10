@@ -25,6 +25,9 @@ export function createMicJudge({hold = 120, conf = 0.22, minRms = 0.0035} = {}) 
         candidate = null;
         // One detection dropout must not create a fictitious new attack.
         if (now - lastVoicedAt >= 120) previousRms = Math.max(minRms, rms);
+        // A real gap (key released and sound gone) ends the previous note, so the
+        // same pitch played again afterwards counts as a new answer.
+        if (now - lastVoicedAt >= 200) lastAccepted = null;
         return null;
       }
 
@@ -39,7 +42,8 @@ export function createMicJudge({hold = 120, conf = 0.22, minRms = 0.0035} = {}) 
       if (now - candidate.since < hold || candidate.frames < 3) return null;
 
       const repeated = lastAccepted && centsBetween(f, lastAccepted.freq) <= 50;
-      if (repeated && now - lastAccepted.at < 3000 && !candidate.attack) return null;
+      // The same pitch without a gap or a new attack is the old note ringing on (pedal, long hold).
+      if (repeated && !candidate.attack) return null;
 
       const result = {midi: Math.round(69 + 12 * Math.log2(f / 440)), freq: f, rms};
       lastAccepted = {freq: f, at: now};

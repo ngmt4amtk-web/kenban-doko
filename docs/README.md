@@ -41,7 +41,7 @@
 重い試験は1本ずつ実行します。
 
 ```sh
-heavy-run --name kenban-doko -- node --test tests/
+heavy-run --name kenban-doko -- node --test tests/*.test.mjs
 heavy-run --name kenban-doko -- /Users/ngmt4a.mtk/Projects/piano-shodan/tools/venv/bin/python tests/ui_test.py
 ```
 

@@ -103,9 +103,17 @@ test('低信頼・小音量・不正周波数は受け付けない', () => {
   }
 });
 
-test('3秒後と新しいゲームのreset後には再受付できる', () => {
+test('長く伸ばした音（ペダルなど）は何秒でも1回だけ', () => {
   const machine = createMicJudge();
-  assert.equal(frames(machine, 0, 3400).length, 2);
+  assert.equal(frames(machine, 0, 8000).length, 1);
+  assert.equal(frames(createMicJudge(), 0, 8000, sound(64)).length, 1);
+});
+
+test('無音のあとと新しいゲームのreset後には同じ音を再受付できる', () => {
+  const machine = createMicJudge();
+  assert.equal(frames(machine, 0, 400).length, 1);
+  frames(machine, 420, 700, silence);
+  assert.equal(frames(machine, 720, 1000).length, 1);
   machine.reset();
   assert.equal(frames(machine, 0, 200).length, 1);
 });
