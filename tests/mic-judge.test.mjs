@@ -125,3 +125,20 @@ test('感度を変更しても直前の音を再受付しない', () => {
   assert.deepEqual(frames(machine, 220, 1000), []);
   assert.equal(frames(machine, 1020, 1300, sound(64)).length, 1);
 });
+
+test('消音の時間は無音に数えず、明けた直後の一瞬の検出落ちで同じ余韻を再受付しない', () => {
+  const machine = createMicJudge();
+  frames(machine, 0, 140);
+  machine.muteUntil(940);
+  frames(machine, 160, 920, silence);
+  machine.feed(940, silence);
+  assert.deepEqual(frames(machine, 960, 1600), []);
+});
+
+test('消音のあとも、本当に200ms以上の無音があれば同じ音を受付する', () => {
+  const machine = createMicJudge();
+  frames(machine, 0, 140);
+  machine.muteUntil(940);
+  frames(machine, 940, 1160, silence);
+  assert.equal(frames(machine, 1180, 1500).length, 1);
+});

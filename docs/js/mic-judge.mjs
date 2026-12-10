@@ -7,6 +7,7 @@ export function createMicJudge({hold = 120, conf = 0.22, minRms = 0.0035} = {}) 
   let previousRms = 0;
   let lastVoicedAt = -Infinity;
   let mutedUntil = -Infinity;
+  let silenceSince = null;
 
   function reset() {
     candidate = null;
@@ -14,6 +15,7 @@ export function createMicJudge({hold = 120, conf = 0.22, minRms = 0.0035} = {}) 
     previousRms = 0;
     lastVoicedAt = -Infinity;
     mutedUntil = -Infinity;
+    silenceSince = null;
   }
 
   return {
@@ -23,17 +25,20 @@ export function createMicJudge({hold = 120, conf = 0.22, minRms = 0.0035} = {}) 
       const voiced = Number.isFinite(f) && f > 0 && confidence >= conf && rms >= minRms;
       if (!voiced) {
         candidate = null;
+        // Only silence actually observed counts; muted time is never counted as a gap.
+        if (silenceSince === null) silenceSince = now;
         // One detection dropout must not create a fictitious new attack.
-        if (now - lastVoicedAt >= 120) previousRms = Math.max(minRms, rms);
+        if (now - silenceSince >= 120) previousRms = Math.max(minRms, rms);
         // A real gap (key released and sound gone) ends the previous note, so the
         // same pitch played again afterwards counts as a new answer.
-        if (now - lastVoicedAt >= 200) lastAccepted = null;
+        if (now - silenceSince >= 200) lastAccepted = null;
         return null;
       }
 
       const attack = previousRms >= minRms && rms >= previousRms * 1.8 - 1e-12;
       previousRms = rms;
       lastVoicedAt = now;
+      silenceSince = null;
       if (!candidate || centsBetween(f, candidate.freq) > 50 || attack) {
         candidate = {since: now, freq: f, attack, frames: 1};
       } else {
@@ -54,6 +59,7 @@ export function createMicJudge({hold = 120, conf = 0.22, minRms = 0.0035} = {}) 
     muteUntil(time) {
       mutedUntil = Math.max(mutedUntil, time);
       candidate = null;
+      silenceSince = null;
       previousRms = 0;
     },
 

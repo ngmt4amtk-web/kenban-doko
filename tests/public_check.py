@@ -5,7 +5,7 @@ from playwright.sync_api import sync_playwright
 URL = sys.argv[1] if len(sys.argv) > 1 else 'https://ngmt4amtk-web.github.io/kenban-doko/'
 ok = []
 with sync_playwright() as p:
-    b = p.chromium.launch(args=['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required'])
+    b = p.chromium.launch(channel='chrome', args=['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required'])
     pg = b.new_page(viewport={'width': 390, 'height': 844})
     errors = []
     pg.on('pageerror', lambda e: errors.append(str(e)))
