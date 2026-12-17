@@ -1,11 +1,9 @@
-import { isWhite, noteName } from './logic.mjs';
+import { isWhite, noteName } from './logic.mjs?v=3';
 
 // White keys establish the geometry; black keys are positioned above their gaps.
 export function keyboardMarkup(level, {
   mini = false,
-  target = null,
-  labels = false,
-  interactive = true
+  labels = false
 } = {}) {
   const whites = [];
   for (let midi = level.from; midi <= level.to; midi++) {
@@ -14,24 +12,20 @@ export function keyboardMarkup(level, {
 
   function key(midi, black = false, left = null) {
     const included = level.notes.includes(midi);
-    const tag = mini ? 'div' : 'button';
     const classes = [
       'key',
       black ? 'black' : 'white',
-      included ? 'included' : 'disabled',
-      target === midi ? 'target' : ''
+      included ? 'included' : 'disabled'
     ].filter(Boolean).join(' ');
     const style = black
       ? ` style="left:${left}%;--black-width:${60 / whites.length}%"`
       : '';
-    const disabled = !mini && (!included || !interactive) ? ' disabled' : '';
-    const accessible = mini ? ' aria-hidden="true"' : ` aria-label="${noteName(midi)}"`;
-    const targetMark = target === midi ? '<span class="target-star" aria-hidden="true">★</span>' : '';
+    const accessible = mini ? '' : ` role="img" aria-label="${noteName(midi)}"`;
     const label = labels && !mini ? `<span class="mark">${noteName(midi)}</span>` : '';
     const center = midi === 60 && !mini
       ? '<span class="center-mark"><span class="center-dot"></span><small>まんなか</small></span>'
       : '';
-    return `<${tag} class="${classes}" data-key="${midi}"${style}${disabled}${accessible}>${targetMark}${label}${center}</${tag}>`;
+    return `<div class="${classes}" data-key="${midi}"${style}${accessible}>${label}${center}</div>`;
   }
 
   const keys = whites.map(midi => key(midi));

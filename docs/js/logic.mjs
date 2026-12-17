@@ -1,7 +1,7 @@
 const WHITE_PITCHES = [0, 2, 4, 5, 7, 9, 11];
 const NAMES = [
-  'ド', 'ド♯（レ♭）', 'レ', 'レ♯（ミ♭）', 'ミ', 'ファ',
-  'ファ♯（ソ♭）', 'ソ', 'ソ♯（ラ♭）', 'ラ', 'ラ♯（シ♭）', 'シ'
+  'ド', 'ド♯', 'レ', 'レ♯', 'ミ', 'ファ',
+  'ファ♯', 'ソ', 'ソ♯', 'ラ', 'ラ♯', 'シ'
 ];
 
 export const LEVELS = [
@@ -55,7 +55,7 @@ export function blackHint(midi) {
   return isWhite(midi) ? '' : `${noteName(midi - 1)}の みぎの くろ`;
 }
 
-export function questions(notes, random = Math.random) {
+export function questions(notes, random = Math.random, previous = null) {
   if (!notes.length) return [];
   const result = [];
   while (result.length < 10) {
@@ -64,12 +64,28 @@ export function questions(notes, random = Math.random) {
       const other = Math.floor(random() * (index + 1));
       [pool[index], pool[other]] = [pool[other], pool[index]];
     }
-    if (pool.length > 1 && pool[0] === result.at(-1)) {
+    if (pool.length > 1 && pool[0] === (result.at(-1) ?? previous)) {
       [pool[0], pool[1]] = [pool[1], pool[0]];
     }
     result.push(...pool);
   }
   return result.slice(0, 10);
+}
+
+export const LIMIT_MS = 30000;
+
+export function readArcadeBest(storage, key) {
+  try {
+    const value = JSON.parse(storage.getItem(key));
+    const count = n => Number.isSafeInteger(n) && n >= 0 ? n : 0;
+    return {score: count(value?.score), combo: Math.min(count(value?.combo), count(value?.score))};
+  } catch {
+    return {score: 0, combo: 0};
+  }
+}
+
+export function comboGoal(combo) {
+  return combo < 3 ? 3 : combo < 5 ? 5 : (Math.floor(combo / 5) + 1) * 5;
 }
 
 export function stars(mistakes) {

@@ -2,59 +2,36 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createSound} from '../docs/js/sound.mjs';
 
-function deferred() {
-  let resolve;
-  const promise = new Promise(done => { resolve = done; });
-  return {promise, resolve};
-}
-
-function harness(t, {fetchResponse, decode} = {}) {
+function harness(t) {
   const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
   const contexts = [];
-  const requests = [];
   const events = [];
 
   class FakeAudioContext {
     constructor() {
       this.currentTime = 10;
       this.state = 'running';
+      this.sampleRate = 44100;
       this.destination = {};
       this.sources = [];
-      this.gains = [];
       contexts.push(this);
     }
 
-    async decodeAudioData(data) {
-      return decode ? decode(data) : {duration: 16};
-    }
-
-    createGain() {
-      const automation = [];
-      const gain = {
-        automation,
-        gain: {
-          setValueAtTime(value, at) {
-            automation.push({kind: 'set', value, at});
-          },
-          exponentialRampToValueAtTime(value, at) {
-            automation.push({kind: 'fade', value, at});
-          }
-        },
-        connect(destination) { return destination; },
-        disconnect() {}
+    createBuffer(channels, length, sampleRate) {
+      assert.equal(channels, 1);
+      const samples = new Float32Array(length);
+      return {
+        duration: length / sampleRate,
+        getChannelData: () => samples
       };
-      this.gains.push(gain);
-      return gain;
     }
 
-    makeSource(kind) {
+    createBufferSource() {
+      const destination = this.destination;
       const source = {
-        kind,
-        playbackRate: {value: 1},
-        frequency: {value: 0},
         starts: [],
         stops: [],
-        connect(gain) { return gain; },
+        connect(output) { assert.equal(output, destination); },
         disconnect() {},
         start(...args) {
           this.starts.push(args);
@@ -68,105 +45,112 @@ function harness(t, {fetchResponse, decode} = {}) {
       this.sources.push(source);
       return source;
     }
-
-    createBufferSource() { return this.makeSource('piano'); }
-    createOscillator() { return this.makeSource('effect'); }
   }
 
   Object.defineProperty(globalThis, 'window', {
     configurable: true,
     value: {AudioContext: FakeAudioContext}
   });
-  t.mock.method(globalThis, 'fetch', async (url, options) => {
-    requests.push({url, signal: options.signal});
-    return fetchResponse || {
-      ok: true,
-      arrayBuffer: async () => new ArrayBuffer(8)
-    };
-  });
   t.after(() => {
     if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
     else Reflect.deleteProperty(globalThis, 'window');
   });
-  return {sound: createSound(), contexts, requests, events};
+  return {sound: createSound(), contexts, events};
 }
 
-test('マイク用ピアノは開始を知らせ、0.6秒でフェードして必ず停止する', async t => {
-  const {sound, contexts, requests, events} = harness(t);
-  const durations = [];
-  await sound.piano(60, {
-    short: true,
-    onPlay(duration) {
-      durations.push(duration);
-      events.push('onPlay');
-    }
-  });
-  const audio = contexts[0];
-  assert.equal(requests[0].url, 'sound/C4.mp3');
-  assert.deepEqual(durations, [0.6]);
-  assert.deepEqual(events, ['onPlay', 'start', 'stop']);
-  assert.deepEqual(audio.sources[0].stops, [[10.6]]);
-  assert.deepEqual(audio.gains[0].automation, [
-    {kind: 'set', value: 0.55, at: 10},
-    {kind: 'fade', value: 0.001, at: 10.6}
-  ]);
-});
-
-test('停止後にfetchが遅れて完了しても、古いゲームの音を開始しない', async t => {
-  const response = deferred();
-  const {sound, contexts, requests} = harness(t, {fetchResponse: response.promise});
-  let played = false;
-  const pending = sound.piano(60, {short: true, onPlay: () => { played = true; }});
-  sound.stop();
-  assert.equal(requests[0].signal.aborted, true);
-  // Abortに間に合わず成功応答が届く場合も、世代番号で再生を拒否する。
-  response.resolve({ok: true, arrayBuffer: async () => new ArrayBuffer(8)});
-  await pending;
-  assert.equal(contexts[0].sources.length, 0);
-  assert.equal(played, false);
-});
-
-test('停止後にdecodeが遅れて完了しても、古いゲームの音を開始しない', async t => {
-  const decoding = deferred();
-  const entered = deferred();
-  const {sound, contexts} = harness(t, {
-    decode() {
-      entered.resolve();
-      return decoding.promise;
-    }
-  });
-  const pending = sound.piano(60, {short: true});
-  await entered.promise;
-  sound.stop();
-  decoding.resolve({duration: 16});
-  await pending;
-  assert.equal(contexts[0].sources.length, 0);
-});
-
-test('戻る時のstopは、重なって鳴っているピアノと効果音をすべて止める', async t => {
+test('戻るときは重なって鳴っている効果音をすべて止める', t => {
   const {sound, contexts} = harness(t);
-  await sound.piano(60, {short: true});
-  await sound.piano(62, {short: true});
   sound.effect(true);
+  sound.effect(false);
+  sound.finish();
   const sources = contexts[0].sources;
-  assert.equal(sources.length, 4);
+  assert.equal(sources.length, 3);
   assert.ok(sources.every(source => source.starts.length === 1));
   sound.stop();
   assert.ok(sources.every(source => source.stops.length === 2));
   assert.ok(sources.every(source => source.stops[1].length === 0));
 });
 
-test('正解・まちがいの効果音は0.3秒を知らせ、全発振器を0.3秒で止める', t => {
+test('正解と誤答は1回だけ鳴り、停止までの秒数を同期で知らせる', t => {
+  const {sound, contexts, events} = harness(t);
+  for (const {ok, combo, limit} of [
+    {ok: true, combo: 1, limit: 0.22},
+    {ok: true, combo: 3, limit: 0.22},
+    {ok: true, combo: 5, limit: 0.22},
+    {ok: true, combo: 10, limit: 0.22},
+    {ok: true, combo: 25, limit: 0.22},
+    {ok: false, combo: 5, limit: 0.115}
+  ]) {
+    const durations = [];
+    const previousCount = contexts[0]?.sources.length ?? 0;
+    sound.effect(ok, {combo, onPlay(duration) {
+      durations.push(duration);
+      events.push('onPlay');
+    }});
+    const audio = contexts[0];
+    assert.equal(audio.sources.length, previousCount + 1);
+    const source = audio.sources.at(-1);
+    const {duration} = source.buffer;
+    assert.ok(duration > 0 && duration <= limit);
+    assert.deepEqual(durations, [duration]);
+    assert.deepEqual(source.starts, [[10]]);
+    assert.deepEqual(source.stops, [[10 + duration]]);
+    assert.deepEqual(events.slice(-3), ['start', 'stop', 'onPlay']);
+  }
+});
+
+test('連続正解で効果音が変わり、節目の正解は直前より長く弾ける', t => {
   const {sound, contexts} = harness(t);
-  const durations = [];
-  sound.effect(true, {onPlay: duration => durations.push(duration)});
-  sound.effect(false, {onPlay: duration => durations.push(duration)});
-  assert.deepEqual(durations, [0.3, 0.3]);
-  const audio = contexts[0];
-  assert.equal(audio.sources.length, 3);
-  assert.deepEqual(audio.sources.map(source => source.frequency.value), [660, 880, 180]);
-  assert.ok(audio.sources.every(source => source.starts.length === 1));
-  assert.ok(audio.sources.every(source => source.stops.length === 1));
-  assert.ok(audio.sources.every(source => source.stops[0][0] === 10.3));
-  assert.ok(audio.gains.every(gain => gain.automation.at(-1).at <= 10.3));
+  const duration = combo => {
+    sound.effect(true, {combo});
+    const {buffer} = contexts[0].sources.at(-1);
+    const samples = buffer.getChannelData(0);
+    assert.ok(samples.some(sample => Math.abs(sample) > 0.1));
+    assert.ok(samples.every(sample => Math.abs(sample) <= 1));
+    return buffer.duration;
+  };
+  assert.ok(duration(2) > duration(1));
+  assert.ok(duration(6) > duration(4));
+  assert.ok(duration(3) > duration(4));
+  assert.ok(duration(5) > duration(6));
+  assert.ok(duration(10) > duration(11));
+  assert.ok(duration(15) > duration(16));
+});
+
+test('終了音は1回だけ鳴って0.65秒以内に止まり、パーフェクトだと長く鳴る', t => {
+  const {sound, contexts} = harness(t);
+  sound.finish({perfect: false});
+  sound.finish({perfect: true});
+  const {sources} = contexts[0];
+  assert.equal(sources.length, 2);
+  assert.ok(sources[1].buffer.duration > sources[0].buffer.duration);
+  for (const source of sources) {
+    assert.ok(source.buffer.duration > 0 && source.buffer.duration <= 0.65);
+    assert.deepEqual(source.starts, [[10]]);
+    assert.deepEqual(source.stops, [[10 + source.buffer.duration]]);
+  }
+});
+
+test('再生に失敗してもゲームを続け、鳴らなかった効果音の秒数は知らせない', t => {
+  const {sound} = harness(t);
+  const onPlay = t.mock.fn();
+  const FakeAudioContext = window.AudioContext;
+  delete window.AudioContext;
+  assert.doesNotThrow(() => sound.effect(true, {onPlay}));
+  assert.doesNotThrow(() => sound.finish());
+  window.AudioContext = class extends FakeAudioContext {
+    constructor() { throw new Error('unavailable'); }
+  };
+  assert.doesNotThrow(() => sound.init());
+  assert.doesNotThrow(() => sound.effect(false, {onPlay}));
+  window.AudioContext = class extends FakeAudioContext {
+    createBufferSource() {
+      const source = super.createBufferSource();
+      source.start = () => { throw new Error('unavailable'); };
+      return source;
+    }
+  };
+  assert.doesNotThrow(() => sound.effect(true, {onPlay}));
+  assert.doesNotThrow(() => sound.finish({perfect: true}));
+  assert.equal(onPlay.mock.callCount(), 0);
 });

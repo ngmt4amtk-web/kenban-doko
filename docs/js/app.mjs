@@ -1,15 +1,17 @@
-import {LEVELS, noteName, blackHint, questions, stars, judge, readBest, updateBest} from './logic.mjs';
-import {TOL, detect, createMic} from './pitch.js';
-import {createMicJudge} from './mic-judge.mjs';
-import {createSound, audioSession} from './sound.mjs';
-import {keyboardMarkup} from './keyboard.mjs';
+import {LEVELS, noteName, blackHint, questions, stars, judge, readBest, updateBest,
+  readArcadeBest, comboGoal, LIMIT_MS} from './logic.mjs?v=3';
+import {TOL, createMic} from './pitch.js';
+import {createMicJudge, pianoSettings, detectPiano} from './mic-judge.mjs?v=3';
+import {createSound, audioSession} from './sound.mjs?v=3';
+import {keyboardMarkup} from './keyboard.mjs?v=3';
 
 const app = document.querySelector('#app');
 const params = new URLSearchParams(location.search);
 const testing = params.get('test') === '1';
 const sound = createSound();
-let mode = 'mic';
-let practice = false;
+const mode = 'mic';
+let round = 'classic';
+let effects = true;
 let labels = false;
 let sensitivity = 'loose';
 let game = null;
@@ -44,60 +46,100 @@ function stopGame() {
   audioSession('playback');
 }
 
-function saved(level, selectedMode = mode) {
+function recordKey(level) {
+  return `kenban:${level}:${mode}`;
+}
+
+function saved(level) {
   try {
-    return readBest(localStorage, `kenban:${level}:${selectedMode}`);
+    return readBest(localStorage, recordKey(level));
   } catch {
     return {stars: 0, time: null};
   }
+}
+
+function arcadeKey(level) {
+  return `${recordKey(level)}:${round}`;
+}
+
+function arcadeBest(level) {
+  try {
+    return readArcadeBest(localStorage, arcadeKey(level));
+  } catch {
+    return {score: 0, combo: 0};
+  }
+}
+
+function pose(combo) {
+  return combo >= 10 ? 'crown' : combo >= 5 ? 'star' : combo >= 3 ? 'jump' : 'listen';
+}
+
+function poco(state = 'listen') {
+  return `<span aria-hidden="true" class="poco" data-pose="${state}"></span>`;
 }
 
 function expose(g) {
   if (!testing) return;
   window.__kenban = g ? {
     answer: g.queue[g.index], index: g.index, mode, mistakes: g.mistakes,
-    ready: g.ready, started: g.started, gameId: g.id
-  } : {mode, ready: false};
+    ready: g.ready, started: g.started, gameId: g.id,
+    score: g.score, combo: g.combo, maxCombo: g.maxCombo, round
+  } : {mode, round, ready: false};
 }
 
 function home() {
   stopGame();
   app.innerHTML = `
     <section class="intro">
-      <h1>けんばん どこだ？</h1>
-      <p>ピアノで ひいて、ばしょを おぼえよう</p>
-      <button class="choice mic-primary ${mode === 'mic' ? 'selected' : ''}"
-        data-mode="mic" aria-pressed="${mode === 'mic'}">ほんものピアノで あそぶ</button>
-      <p class="backup-label">ピアノが ないときは:</p>
-      <div class="choices secondary">
-        ${[['screen', 'がめんで おす'], ['name', 'なまえを こたえる']].map(([value, name]) => `
-          <button class="choice ${mode === value ? 'selected' : ''}"
-            data-mode="${value}" aria-pressed="${mode === value}">${name}</button>
-        `).join('')}
+      <header class="hero">
+        ${poco()}
+        <div><h1>けんばん どこだ？</h1>
+          <p>ポコと いっしょに 10コンボ！</p></div>
+      </header>
+      <p class="mic-primary"><span class="mic-icon" aria-hidden="true"></span>ほんものの ピアノで ひいてね</p>
+      <div class="rounds" role="radiogroup" aria-label="ルール">
+        ${[['classic', '10もん', 'タイムを はかる'], ['timed', '30びょう', 'なんもん できる？'], ['practice', 'れんしゅう', 'じかん なし']].map(([id, title, text]) => `
+          <label><input type="radio" name="round" id="${id}" ${round === id ? 'checked' : ''}>
+            <span>${title}<small>${text}</small></span></label>`).join('')}
       </div>
-      <label><input id="practice" type="checkbox" ${practice ? 'checked' : ''}>
-        れんしゅう（じかんなし・なまえを だせる）</label>
-      <div class="levels">
-        ${LEVELS.map((level, index) => {
-          const best = saved(index);
-          return `<button class="level" data-level="${index}">
-            <strong>レベル ${index + 1}</strong><span>${level.name}</span>
-            <div class="mini keyboard">${keyboardMarkup(level, {mini: true})}</div>
-            <small>${level.range}</small>
-            <small>${'★'.repeat(best.stars)}${'☆'.repeat(3 - best.stars)}
-              ${best.time !== null ? `・${best.time.toFixed(1)}びょう` : ''}</small>
-          </button>`;
-        }).join('')}
+      <div class="level-heading"><h2>レベルを えらぼう</h2>
+        <button id="effects" aria-pressed="${effects}">こうかおん ${effects ? 'オン' : 'オフ'}</button>
       </div>
-      <p class="credit">Salamander Grand Piano, Alexander Holm, CC BY 3.0</p>
+      <div class="levels"></div>
+      <p class="credit">マイクで おとを きくよ。ろくおんは のこらないよ。</p>
     </section>`;
-  app.querySelectorAll('[data-mode]').forEach(button => {
-    button.onclick = () => {
-      mode = button.dataset.mode;
-      home();
+  renderLevels();
+  app.querySelectorAll('[name="round"]').forEach(input => {
+    input.onchange = () => {
+      round = input.id;
+      renderLevels();
     };
   });
-  app.querySelector('#practice').onchange = event => { practice = event.target.checked; };
+  app.querySelector('#effects').onclick = event => {
+    effects = !effects;
+    event.currentTarget.textContent = `こうかおん ${effects ? 'オン' : 'オフ'}`;
+    event.currentTarget.setAttribute('aria-pressed', effects);
+    if (effects) sound.effect(true, {combo: 3});
+    else sound.stop();
+  };
+}
+
+function renderLevels() {
+  app.querySelector('.levels').innerHTML = `
+        ${LEVELS.map((level, index) => {
+          const best = saved(index);
+          const arcade = arcadeBest(index);
+          return `<button class="level" data-level="${index}">
+            <strong>レベル ${index + 1}</strong>
+            <span>${level.name}</span>
+            <div class="mini keyboard" aria-hidden="true">${keyboardMarkup(level, {mini: true})}</div>
+            <small class="range">${level.range}</small>
+            <small class="record">${round === 'timed' ? `ベスト ${arcade.score}もん` :
+              `<b>${'★'.repeat(best.stars)}${'☆'.repeat(3 - best.stars)}</b>
+              ${round === 'classic' && best.time !== null ? `${best.time.toFixed(1)}びょう` : ''}`}
+              ${arcade.combo ? `<em>${arcade.combo}コンボ</em>` : ''}</small>
+          </button>`;
+        }).join('')}`;
   app.querySelectorAll('[data-level]').forEach(button => {
     button.onclick = () => start(Number(button.dataset.level));
   });
@@ -107,11 +149,12 @@ function home() {
 function start(level) {
   stopGame();
   sound.init();
-  audioSession(mode === 'mic' ? 'play-and-record' : 'playback');
+  audioSession('play-and-record');
   const g = {
     id: gameNumber, level, queue: questions(LEVELS[level].notes), index: 0,
-    mistakes: 0, combo: 0, started: null, ready: mode !== 'mic', busy: false,
-    timers: new Set(), judge: createMicJudge(TOL[sensitivity]), mic: null
+    mistakes: 0, score: 0, combo: 0, maxCombo: 0, started: null, ready: false,
+    busy: false, lastMiss: null, mutedUntil: 0, completedAt: null,
+    timers: new Set(), judge: createMicJudge(pianoSettings(sensitivity)), mic: null
   };
   if (testing && params.has('q')) {
     const first = Number(params.get('q'));
@@ -122,92 +165,102 @@ function start(level) {
     }
   }
   game = g;
-  if (g.ready) g.started = performance.now();
   renderGame(g);
-  g.clock = setInterval(() => {
-    const time = app.querySelector('#time');
-    if (current(g) && time && !practice) {
-      time.textContent = g.started === null ? 'じゅんびちゅう' :
-        `タイム ${((performance.now() - g.started) / 1000).toFixed(1)}`;
-    }
-  }, 100);
-  if (mode === 'mic') startMic(g);
+  startMic(g);
 }
 
-function muteFor(g, duration) {
-  if (current(g) && mode === 'mic') {
-    g.judge.muteUntil(performance.now() + (duration + 0.5) * 1000);
+function expired(g) {
+  return round === 'timed' && g.started !== null && performance.now() - g.started >= LIMIT_MS;
+}
+
+function updateClock(g) {
+  if (!current(g) || round === 'practice' || g.started === null) return;
+  if (expired(g)) return finish(g);
+  const elapsed = (g.completedAt ?? performance.now()) - g.started;
+  const time = app.querySelector('#time');
+  if (round === 'timed') {
+    const remaining = Math.max(0, LIMIT_MS - elapsed);
+    time.textContent = `あと ${Math.ceil(remaining / 1000)}びょう`;
+    app.querySelector('.game').classList.toggle('hurry', remaining <= 5000);
+    app.querySelector('.countdown > i').style.transform = `scaleX(${remaining / LIMIT_MS})`;
+  } else {
+    time.textContent = `タイム ${(elapsed / 1000).toFixed(1)}`;
   }
 }
 
-function play(g, midi) {
-  sound.piano(midi, {
-    short: mode === 'mic', valid: () => current(g),
-    onPlay: duration => muteFor(g, duration)
-  });
+function muteFor(g, duration) {
+  if (current(g)) {
+    g.mutedUntil = Math.max(g.mutedUntil, performance.now() + duration * 1000 + 100);
+    g.judge.muteUntil(g.mutedUntil);
+  }
+}
+
+function goalText(g) {
+  const goal = comboGoal(g.combo);
+  const left = goal - g.combo;
+  if (round !== 'timed' && left > g.queue.length - g.index) {
+    return g.index === g.queue.length - 1 ? 'さいごの 1もん！' : 'もうすぐ ゴール！';
+  }
+  const reward = goal === 3 ? 'ジャンプ' : goal === 5 ? 'ほし' : goal === 10 ? 'おうかん' : 'おいわい';
+  return `あと ${left}れんぞくで ${reward}！`;
 }
 
 function renderGame(g) {
   if (!current(g)) return;
+  if (expired(g)) return finish(g);
+  const practice = round === 'practice';
+  const timed = round === 'timed';
   const target = g.queue[g.index];
   const name = noteName(target);
   const prefix = name.startsWith('したの') ? 'したの' : name.startsWith('うえの') ? 'うえの' : '';
   app.innerHTML = `
-    <section class="game level-${g.level + 1}">
-      <div class="top"><span>${g.index + 1}もんめ / 10</span>
-        <span id="time">${practice ? '' : g.ready ? 'タイム 0.0' : 'じゅんびちゅう'}</span>
-        <span id="combo">${g.combo >= 3 ? `<span class="combo">${g.combo}コンボ！</span>` : ''}</span>
+    <section class="game level-${g.level + 1} round-${round}">
+      <div class="top"><span id="counter">${timed ? `${g.score}もん せいかい` : `${g.index + 1}もんめ / 10`}</span>
+        <span id="time">${practice ? 'れんしゅう' : 'じゅんびちゅう'}</span>
+        <span id="combo">${g.combo}コンボ</span>
         <button class="choice" id="home">もどる</button>
       </div>
+      ${timed ? '<div class="countdown"><i></i></div>' : `
       <div class="progress" aria-label="10もんの すすみぐあい">
         ${Array.from({length: 10}, (_, index) => `<i class="${index < g.index ? 'done' : index === g.index ? 'current' : ''}"></i>`).join('')}
-      </div>
+      </div>`}
       <div class="question">
-        ${mode === 'name' ? '<p>この おとの なまえは？</p>' : `
-          <span class="prefix">${prefix}</span><strong class="note">${escape(name.slice(prefix.length))}</strong>
-          <span>${mode === 'mic' ? ' を ひいてね' : ' は どこ？'}</span><p>${blackHint(target)}</p>`}
-        <div class="feedback" aria-live="polite">${mode === 'mic' && !g.ready ? 'マイクを じゅんびしているよ' : ''}</div>
+        <div class="stage">
+        ${poco(pose(g.combo))}
+        <div class="prompt">
+        ${g.ready ? `
+          <span class="prefix">${prefix}</span><strong class="note ${blackHint(target) ? 'accidental' : ''}">${escape(name.slice(prefix.length))}</strong>
+          <span>を ひいてね</span>${blackHint(target) ? `<p>${blackHint(target)}</p>` : ''}` : 'マイクの じゅんび'}
+        </div></div>
+        <div class="feedback" aria-live="polite">${!g.ready ? 'マイクを つかえるように してね' : goalText(g)}</div>
       </div>
       <p class="hint" hidden>よこむきが おすすめ</p>
-      <div class="keyboard">${keyboardMarkup(LEVELS[g.level], {
-        target: mode === 'name' ? target : null, labels: labels && practice
-      })}</div>
-      ${mode === 'name' ? `<div class="answers">${LEVELS[g.level].notes.map(note => `
-        <button class="answer" data-answer="${note}">${noteName(note)}</button>`).join('')}</div>` : ''}
+      <div class="keyboard" aria-label="けんばんの ばしょ">${keyboardMarkup(LEVELS[g.level], {labels: labels && practice})}</div>
       <div class="practice">
-        ${practice ? `<label><input id="labels" type="checkbox" ${labels ? 'checked' : ''}> けんに なまえを だす</label>` : ''}
-        ${mode === 'mic' ? `<div class="listening ${g.ready ? 'active' : ''}">
+        ${practice && g.ready ? `<label><input id="labels" type="checkbox" ${labels ? 'checked' : ''}> けんに なまえを だす</label>` : ''}
+        <div class="listening ${g.ready ? 'active' : ''}">
           <span class="ear" aria-hidden="true">👂</span><span id="mic-status">${g.ready ? 'きいているよ' : 'じゅんびちゅう'}</span>
           <div class="meter" role="meter" aria-label="きこえた おとの おおきさ" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span></div>
-        </div><button class="choice" id="sensitivity">きこえない？</button><span id="sensitivity-label">${TOL[sensitivity].label}</span>` : ''}
+        </div><button class="choice" id="sensitivity">かんど <span id="sensitivity-label">${TOL[sensitivity].label}</span></button>
+        <small class="mic-help">ほんものの ピアノで ひこう。がめんの けんは みるだけだよ</small>
       </div>
     </section>`;
   app.querySelector('#home').onclick = home;
-  app.querySelectorAll('[data-key]').forEach(button => {
-    button.addEventListener('pointerdown', () => {
-      const midi = Number(button.dataset.key);
-      play(g, midi);
-      if (mode === 'screen') answer(g, midi);
-    });
-  });
-  app.querySelectorAll('[data-answer]').forEach(button => {
-    button.onclick = () => answer(g, Number(button.dataset.answer));
-  });
   const labelSwitch = app.querySelector('#labels');
   if (labelSwitch) labelSwitch.onchange = event => {
     labels = event.target.checked;
-    renderGame(g);
+    app.querySelector('.keyboard').innerHTML = keyboardMarkup(LEVELS[g.level], {labels});
   };
   const sensitivityButton = app.querySelector('#sensitivity');
   if (sensitivityButton) sensitivityButton.onclick = () => {
     const choices = ['loose', 'mid', 'tight'];
     sensitivity = choices[(choices.indexOf(sensitivity) + 1) % choices.length];
-    g.judge.configure(TOL[sensitivity]);
+    g.judge.configure(pianoSettings(sensitivity));
     app.querySelector('#sensitivity-label').textContent = TOL[sensitivity].label;
   };
   updateHint();
+  updateClock(g);
   expose(g);
-  if (mode === 'name') play(g, target);
 }
 
 function updateHint() {
@@ -225,48 +278,79 @@ function flash(g, midi, className, duration = 900) {
 
 function answer(g, midi) {
   if (!current(g) || g.busy || !g.ready) return;
+  if (expired(g)) return finish(g);
   const target = g.queue[g.index];
   const result = judge(target, midi);
+  if (result === 'wrong' && g.lastMiss?.midi === midi && performance.now() - g.lastMiss.time < 300) return;
   const feedback = app.querySelector('.feedback');
-  g.busy = true;
-  if (mode === 'mic' && result === 'octave') {
+  const mascot = app.querySelector('.poco');
+  const combo = app.querySelector('#combo');
+  feedback.className = 'feedback';
+  if (result === 'octave') {
+    // オクターブだけ違うときは、今までどおり失点させずに場所を案内する。
     feedback.textContent = `おしい！ もうすこし ${midi < target ? 'みぎ' : 'ひだり'} の ${noteName(target)}だよ`;
     flash(g, midi, 'wrong');
     flash(g, target, 'reveal');
-    g.busy = false;
     return;
   }
   if (result === 'exact') {
+    g.busy = true;
+    g.score++;
+    if (round === 'classic' && g.score === g.queue.length) {
+      g.completedAt = performance.now();
+      updateClock(g);
+    }
     g.combo++;
+    g.maxCombo = Math.max(g.combo, g.maxCombo);
+    const bonus = g.combo === 3 || g.combo % 5 === 0;
+    combo.textContent = `${g.combo}コンボ！`;
+    combo.classList.add('combo');
+    if (round === 'timed') app.querySelector('#counter').textContent = `${g.score}もん せいかい`;
+    else app.querySelector('.progress .current').className = 'done';
     const key = flash(g, midi, 'correct');
-    feedback.textContent = 'せいかい！';
-    sound.effect(true, {onPlay: duration => muteFor(g, duration)});
-    burst(key);
+    key?.classList.remove('reveal', 'wrong');
+    mascot.dataset.pose = pose(g.combo);
+    mascot.classList.add(bonus ? 'celebrate' : 'hop');
+    feedback.classList.add(bonus ? 'bonus' : 'hit');
+    feedback.textContent = bonus ? `${g.combo}コンボ！ ${g.combo >= 10 ? 'すごすぎる！' : 'やったね！'}` : 'せいかい！';
+    if (effects) sound.effect(true, {combo: g.combo, onPlay: duration => muteFor(g, duration)});
+    burst(key, bonus);
     later(g, () => {
       g.index++;
       g.busy = false;
-      if (g.index === 10) finish(g);
-      else renderGame(g);
-    }, 450);
+      if (g.index === g.queue.length) {
+        if (round !== 'timed') return finish(g);
+        g.queue.push(...questions(LEVELS[g.level].notes, Math.random, target));
+      }
+      renderGame(g);
+    }, 340);
   } else {
+    // Suppress duplicate misses, never the correction.
+    g.lastMiss = {midi, time: performance.now()};
     g.mistakes++;
     g.combo = 0;
-    feedback.textContent = mode === 'mic' ? `いまのは ${noteName(midi)} だったよ` : 'おしい！ もういちど';
-    sound.effect(false, {onPlay: duration => muteFor(g, duration)});
+    mascot.dataset.pose = 'listen';
+    feedback.classList.add('miss');
+    feedback.textContent = `いまのは ${noteName(midi)} だったよ`;
+    if (effects) sound.effect(false, {onPlay: duration => muteFor(g, duration)});
     flash(g, midi, 'wrong');
     flash(g, target, 'reveal');
-    app.querySelector('#combo').textContent = '';
-    later(g, () => { g.busy = false; }, 650);
+    combo.textContent = '0コンボ';
   }
   expose(g);
 }
 
-function burst(key) {
+function burst(key, bonus) {
   if (!key) return;
   const particles = document.createElement('div');
   particles.className = 'particles';
-  particles.innerHTML = Array.from({length: 8}, (_, index) => `
-    <span style="left:50%;top:60%;--x:${Math.cos(index * Math.PI / 4) * 55}px;--y:${Math.sin(index * Math.PI / 4) * 55}px">${index % 2 ? '♪' : '★'}</span>`).join('');
+  particles.setAttribute('aria-hidden', 'true');
+  const count = bonus ? 16 : 8;
+  const radius = bonus ? 92 : 56;
+  particles.innerHTML = Array.from({length: count}, (_, i) => {
+    const angle = i * 2 * Math.PI / count;
+    return `<span style="--x:${Math.cos(angle) * radius}px;--y:${Math.sin(angle) * radius}px">${i % 2 ? '✦' : '★'}</span>`;
+  }).join('');
   key.append(particles);
   particles.addEventListener('animationend', () => particles.remove(), {once: true});
 }
@@ -282,47 +366,68 @@ async function startMic(g) {
     g.ready = true;
     g.started = performance.now();
     renderGame(g);
+    if (round !== 'practice') g.clock = setInterval(() => updateClock(g), 50);
     const loop = () => {
       if (!current(g)) return;
-      const detection = detect(mic.read(), mic.sampleRate);
+      const now = performance.now();
+      const listening = !g.busy && now >= g.mutedUntil;
+      const listener = app.querySelector('.listening');
+      if (listener.classList.contains('active') !== listening) {
+        listener.classList.toggle('active', listening);
+        app.querySelector('#mic-status').textContent = listening ? 'きいているよ' :
+          g.busy ? 'せいかい！' : 'ちょっと まってね';
+      }
+      const detection = listening ? detectPiano(mic.read(), mic.sampleRate, sensitivity) : null;
       const meter = app.querySelector('.meter');
       if (meter) {
-        const value = Math.min(100, Math.round(detection.rms * 650));
+        const value = detection ? Math.min(100, Math.round(Math.sqrt(detection.rms * 8) * 100)) : 0;
         meter.setAttribute('aria-valuenow', value);
         meter.querySelector('span').style.width = `${value}%`;
       }
-      const heard = g.busy ? null : g.judge.feed(performance.now(), detection);
+      const heard = listening && g.judge.feed(now, detection);
       if (heard) answer(g, heard.midi);
-      g.frame = requestAnimationFrame(loop);
+      if (current(g)) g.frame = requestAnimationFrame(loop);
     };
     loop();
   } catch {
     if (!current(g)) return;
-    app.querySelector('.feedback').innerHTML = `マイクが つかえないよ。せんせいに きいてね
-      <button class="action" id="fallback">がめんで おす で あそぶ</button>`;
+    app.querySelector('.feedback').innerHTML = `マイクが つかえないよ。せっていで マイクを オンにしてね
+      <button class="action" id="retry">もういちど つなぐ</button>`;
     app.querySelector('#mic-status').textContent = 'マイクを おやすみ';
-    app.querySelector('#fallback').onclick = () => {
-      mode = 'screen';
-      start(g.level);
-    };
+    app.querySelector('#retry').onclick = () => start(g.level);
   }
 }
 
 function finish(g) {
-  const elapsed = (performance.now() - g.started) / 1000;
+  if (!current(g)) return;
+  const timed = round === 'timed';
+  const practice = round === 'practice';
+  const elapsed = ((g.completedAt ?? performance.now()) - g.started) / 1000;
   const rating = stars(g.mistakes);
   const old = saved(g.level);
-  const record = rating > old.stars || (!practice && (old.time === null || elapsed < old.time));
-  const best = updateBest(old, rating, elapsed, practice);
-  try { localStorage.setItem(`kenban:${g.level}:${mode}`, JSON.stringify(best)); } catch { /* 保存不可でも遊べる */ }
+  const previous = arcadeBest(g.level);
+  const record = timed ? g.score > previous.score :
+    rating > old.stars || (!practice && (old.time === null || elapsed < old.time));
+  const best = {score: Math.max(g.score, previous.score), combo: Math.max(g.maxCombo, previous.combo)};
+  try {
+    if (!timed) localStorage.setItem(recordKey(g.level), JSON.stringify(updateBest(old, rating, elapsed, practice)));
+    localStorage.setItem(arcadeKey(g.level), JSON.stringify(best));
+  } catch { /* 保存不可でも遊べる */ }
   stopGame();
+  expose(null);
+  if (effects && g.score) sound.finish({perfect: g.maxCombo >= 10});
   app.innerHTML = `<section class="result">
-    <h1>できた！</h1><div class="stars">${'★'.repeat(rating)}${'☆'.repeat(3 - rating)}</div>
-    ${practice ? '' : `<p>タイム ${elapsed.toFixed(1)}びょう</p>`}
-    <p>まちがい ${g.mistakes}かい</p>${record ? '<p>じこベスト！</p>' : ''}
+    ${poco(pose(g.maxCombo))}
+    <h1>${timed ? 'タイムアップ！' : 'できた！'}</h1>
+    ${timed ? `<div id="score">${g.score}もん せいかい</div>
+      <p>${g.score ? `30びょうの ベスト ${best.score}もん` : 'つぎは 1もん めざそう！'}</p>` :
+      `<div class="stars">${'★'.repeat(rating)}${'☆'.repeat(3 - rating)}</div>`}
+    <p id="max-combo">さいこう ${g.maxCombo}コンボ</p>
+    ${!timed && !practice ? `<p>タイム ${elapsed.toFixed(1)}びょう</p>` : ''}
+    <p>まちがい ${g.mistakes}かい</p>${record ? '<p class="best">じこベスト！</p>' : ''}
     <div class="choices"><button class="action" id="again">もういちど</button>
       <button class="choice" id="levels">レベルを えらぶ</button></div>
-    <div class="confetti" aria-hidden="true">${Array.from({length: 36}, (_, index) =>
+    <div class="confetti" aria-hidden="true">${Array.from({length: g.score ? 36 : 0}, (_, index) =>
       `<i style="--left:${(index * 29) % 100}%;--delay:${index % 6 * 0.08}s;--drift:${index % 2 ? 70 : -70}px;--color:hsl(${index * 47} 70% 65%)"></i>`
     ).join('')}</div>
   </section>`;
@@ -332,4 +437,7 @@ function finish(g) {
 
 window.addEventListener('resize', updateHint);
 window.addEventListener('pagehide', stopGame);
+window.addEventListener('pageshow', event => {
+  if (event.persisted && app.querySelector('.game')) home();
+});
 home();

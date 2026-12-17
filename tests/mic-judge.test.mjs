@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createMicJudge} from '../docs/js/mic-judge.mjs';
+import {createMicJudge, detectPiano, pianoSettings} from '../docs/js/mic-judge.mjs';
 import {judge} from '../docs/js/logic.mjs';
 
 const frequency = midi => 440 * 2 ** ((midi - 69) / 12);
@@ -141,4 +141,50 @@ test('消音のあとも、本当に200ms以上の無音があれば同じ音を
   machine.muteUntil(940);
   frames(machine, 940, 1160, silence);
   assert.equal(frames(machine, 1180, 1500).length, 1);
+});
+
+test('loose は弱い純音を拾い、他の感度のしきい値は保つ', () => {
+  const samples = Float32Array.from({length: 2048}, (_, i) => 0.004 * Math.sin(2 * Math.PI * 440 * i / 48000));
+  const loose = detectPiano(samples, 48000, 'loose');
+  assert.ok(Math.abs(loose.f - 440) < 2);
+  assert.equal(detectPiano(samples, 48000, 'mid').f, -1);
+  const machine = createMicJudge(pianoSettings('loose'));
+  assert.equal(frames(machine, 0, 200, loose).length, 1);
+  assert.equal(pianoSettings('loose').hold, 90);
+  assert.equal(pianoSettings('mid').hold, 180);
+});
+
+test('保持中の一瞬の検出落ちは保持をやり直さない', () => {
+  const machine = createMicJudge();
+  frames(machine, 0, 60);
+  machine.feed(80, silence);
+  assert.equal(machine.feed(100, sound()), null);
+  assert.equal(machine.feed(120, sound()).midi, 60);
+});
+
+test('短い明確な無音を挟んだ同音は再受付し、単発の検出落ちは再受付しない', () => {
+  const machine = createMicJudge();
+  frames(machine, 0, 200);
+  frames(machine, 220, 320, silence);
+  assert.equal(frames(machine, 340, 600).length, 1);
+  machine.feed(620, silence);
+  assert.equal(frames(machine, 640, 1000).length, 0);
+});
+
+test('弱い不規則な信号を音として受け付けない', () => {
+  let seed = 42;
+  const noise = Float32Array.from({length: 2048}, () => {
+    seed = (1664525 * seed + 1013904223) >>> 0;
+    return 0.006 * (seed / 0xffffffff - 0.5);
+  });
+  const detection = detectPiano(noise, 48000, 'loose');
+  assert.equal(detection.f, -1);
+  assert.deepEqual(frames(createMicJudge(pianoSettings('loose')), 0, 1000, detection), []);
+});
+
+test('有音の低信頼区間を無音と誤認して同じ余韻を再受付しない', () => {
+  const machine = createMicJudge();
+  frames(machine, 0, 200);
+  frames(machine, 220, 420, {f: -1, conf: 0, rms: 0.01});
+  assert.deepEqual(frames(machine, 440, 900), []);
 });

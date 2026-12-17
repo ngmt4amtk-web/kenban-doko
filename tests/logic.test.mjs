@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {
   LEVELS, noteName, blackHint, questions, stars, judge,
-  normalizeBest, readBest, updateBest
+  normalizeBest, readBest, updateBest, readArcadeBest, comboGoal
 } from '../docs/js/logic.mjs';
 
 test('レベルの音域と出題数', () => {
@@ -17,9 +17,27 @@ test('呼び名と黒鍵の場所', () => {
   assert.equal(noteName(57), 'したのラ');
   assert.equal(noteName(60), 'ド');
   assert.equal(noteName(72), 'うえのド');
-  assert.equal(noteName(61), 'ド♯（レ♭）');
+  assert.deepEqual([61, 63, 66, 68, 70].map(noteName), ['ド♯', 'レ♯', 'ファ♯', 'ソ♯', 'ラ♯']);
   assert.equal(blackHint(61), 'ドの みぎの くろ');
   assert.equal(blackHint(60), '');
+});
+
+test('30秒の追加出題は10問の境界でも同じ音を続けない', () => {
+  for (const {notes} of LEVELS) {
+    const queue = questions(notes, () => 0);
+    const next = questions(notes, () => 0, queue[0]);
+    assert.notEqual(queue[0], next[0]);
+    assert.ok(next.every((note, i) => !i || note !== next[i - 1]));
+  }
+});
+
+test('コンボのごほうびと30秒の記録は通常の星と別に扱う', () => {
+  assert.deepEqual([0, 2, 3, 4, 5, 9, 10, 15].map(comboGoal), [3, 3, 5, 5, 10, 10, 15, 20]);
+  const read = text => readArcadeBest({getItem: () => text}, 'timed');
+  assert.deepEqual(read('{"score":11,"combo":7}'), {score: 11, combo: 7});
+  assert.deepEqual(read('{"score":2,"combo":99}'), {score: 2, combo: 2});
+  assert.deepEqual(read('{"score":"10","combo":1}'), {score: 0, combo: 0});
+  assert.deepEqual(read('{broken'), {score: 0, combo: 0});
 });
 
 test('10問は連続重複せず可能な限り均等', () => {
