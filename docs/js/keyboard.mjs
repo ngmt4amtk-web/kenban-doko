@@ -1,4 +1,4 @@
-import { isWhite, noteName } from './logic.mjs?v=3';
+import { isWhite, noteName, notePrefix } from './logic.mjs?v=4';
 
 // White keys establish the geometry; black keys are positioned above their gaps.
 export function keyboardMarkup(level, {
@@ -21,7 +21,9 @@ export function keyboardMarkup(level, {
       ? ` style="left:${left}%;--black-width:${60 / whites.length}%"`
       : '';
     const accessible = mini ? '' : ` role="img" aria-label="${noteName(midi)}"`;
-    const label = labels && !mini ? `<span class="mark">${noteName(midi)}</span>` : '';
+    const prefix = notePrefix(midi);
+    const label = labels && !mini
+      ? `<span class="mark">${prefix ? `<small>${prefix}</small>` : ''}${noteName(midi).slice(prefix.length)}</span>` : '';
     const center = midi === 60 && !mini
       ? '<span class="center-mark"><span class="center-dot"></span><small>まんなか</small></span>'
       : '';

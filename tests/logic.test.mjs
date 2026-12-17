@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  LEVELS, noteName, blackHint, questions, stars, judge,
+  LEVELS, noteName, notePrefix, blackHint, questions, stars, judge,
   normalizeBest, readBest, updateBest, readArcadeBest, comboGoal
 } from '../docs/js/logic.mjs';
 
@@ -14,9 +14,11 @@ test('レベルの音域と出題数', () => {
 });
 
 test('呼び名と黒鍵の場所', () => {
-  assert.equal(noteName(57), 'したのラ');
+  assert.equal(noteName(57), 'ひくいラ');
   assert.equal(noteName(60), 'ド');
-  assert.equal(noteName(72), 'うえのド');
+  assert.equal(noteName(72), 'たかいド');
+  assert.deepEqual([59, 60, 71, 72].map(notePrefix), ['ひくい', '', '', 'たかい']);
+  assert.ok(LEVELS.every(level => !/うえの|したの/.test(level.name + level.range)));
   assert.deepEqual([61, 63, 66, 68, 70].map(noteName), ['ド♯', 'レ♯', 'ファ♯', 'ソ♯', 'ラ♯']);
   assert.equal(blackHint(61), 'ドの みぎの くろ');
   assert.equal(blackHint(60), '');

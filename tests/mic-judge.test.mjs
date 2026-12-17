@@ -162,6 +162,19 @@ test('保持中の一瞬の検出落ちは保持をやり直さない', () => {
   assert.equal(machine.feed(120, sound()).midi, 60);
 });
 
+test('弾き直した正解音は確定前でも分かり、判定完了・消音で候補が消える', () => {
+  const machine = createMicJudge(pianoSettings('loose'));
+  assert.equal(machine.hearing(60), false);
+  frames(machine, 0, 40, sound(60));
+  assert.equal(machine.hearing(60), true);
+  assert.equal(machine.hearing(61), false);
+  assert.equal(frames(machine, 60, 100, sound(60)).length, 1);
+  assert.equal(machine.hearing(60), false);
+  machine.feed(120, sound(64));
+  machine.muteUntil(250);
+  assert.equal(machine.hearing(64), false);
+});
+
 test('短い明確な無音を挟んだ同音は再受付し、単発の検出落ちは再受付しない', () => {
   const machine = createMicJudge();
   frames(machine, 0, 200);

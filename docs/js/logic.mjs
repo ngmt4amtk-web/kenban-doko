@@ -13,22 +13,22 @@ export const LEVELS = [
     to: 71
   },
   {
-    name: 'ドから うえのドまで',
-    range: 'まんなかの ド〜うえのド',
+    name: 'ド〜たかいド',
+    range: 'まんなかの ド〜たかいド',
     notes: [60, 62, 64, 65, 67, 69, 71, 72],
     from: 60,
     to: 72
   },
   {
-    name: 'したのラ・シと うえのド・レ・ミ',
-    range: 'したのラ〜うえのミ',
+    name: 'ひくいラ〜たかいミ',
+    range: 'ひくいラ〜たかいミ',
     notes: [57, 59, 60, 62, 64, 65, 67, 69, 71, 72, 74, 76],
     from: 57,
     to: 76
   },
   {
     name: 'ひろげよう',
-    range: 'したのファ〜うえのソ',
+    range: 'ひくいファ〜たかいソ',
     notes: [53, 55, 57, 59, 60, 62, 64, 65, 67, 69, 71, 72, 74, 76, 77, 79],
     from: 53,
     to: 79
@@ -46,9 +46,12 @@ export function isWhite(midi) {
   return WHITE_PITCHES.includes((midi % 12 + 12) % 12);
 }
 
+export function notePrefix(midi) {
+  return midi < 60 ? 'ひくい' : midi >= 72 ? 'たかい' : '';
+}
+
 export function noteName(midi) {
-  const prefix = midi < 60 ? 'したの' : midi >= 72 ? 'うえの' : '';
-  return prefix + NAMES[(midi % 12 + 12) % 12];
+  return notePrefix(midi) + NAMES[(midi % 12 + 12) % 12];
 }
 
 export function blackHint(midi) {

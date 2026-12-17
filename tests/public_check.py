@@ -18,9 +18,18 @@ with sync_playwright() as p:
     pg = b.new_page(viewport={'width': 390, 'height': 844}, has_touch=True, is_mobile=True)
     pg.add_init_script(INJECT_MIC + '''
       window.starts = 0;
+      window.buffers = [];
+      window.decoded = 0;
+      const decode = AudioContext.prototype.decodeAudioData;
+      AudioContext.prototype.decodeAudioData = async function(...args) {
+        const data = await decode.apply(this, args);
+        window.decoded++;
+        return data;
+      };
       const original = AudioBufferSourceNode.prototype.start;
       AudioBufferSourceNode.prototype.start = function(...args) {
         window.starts++;
+        window.buffers.push([this.buffer.numberOfChannels, this.playbackRate.value]);
         return original.apply(this, args);
       };
     ''')
@@ -30,6 +39,8 @@ with sync_playwright() as p:
     pg.get_by_text('けんばん どこだ').first.wait_for()
     assert pg.locator('[name="round"]').count() == 3
     assert pg.locator('[data-mode]').count() == 0
+    assert 'ひくいラ' in pg.locator('.levels').inner_text()
+    assert 'たかいド' in pg.locator('.levels').inner_text()
     assert pg.evaluate("""async () => {
         const image = new Image();
         image.src = 'poco.webp';
@@ -70,6 +81,22 @@ with sync_playwright() as p:
     assert names == ['ド♯', 'レ♯', 'ファ♯', 'ソ♯', 'ラ♯'], names
     snapshot('sharp')
     ok.append('れんしゅうの黒鍵5つが♯表記')
+    pg.goto(URL + '?test=1&q=61', wait_until='networkidle')
+    pg.locator('[data-level="4"]').click()
+    pg.wait_for_function('window.__kenban.ready && window.decoded > 0', timeout=10000)
+    pg.evaluate('window.testNote = 64')
+    pg.wait_for_function('window.__kenban.mistakes === 1', timeout=3000)
+    pg.evaluate('window.testNote = null')
+    pg.locator('.key.example[data-key="61"]').wait_for(timeout=2000)
+    assert pg.evaluate('window.buffers.length === 2 && buffers[0][0] === 1 && buffers[1][0] === 2')
+    assert abs(pg.evaluate('buffers[1][1]') - 2 ** (1/12)) < .00001
+    snapshot('guide')
+    pg.wait_for_function('document.querySelector("#mic-status").textContent === "きいているよ"')
+    assert pg.evaluate('window.__kenban.score === 0')
+    pg.evaluate('window.testNote = 61')
+    pg.wait_for_function('window.__kenban.score === 1', timeout=2000)
+    pg.evaluate('window.testNote = null')
+    ok.append('ミスのあとピアノのド♯を1音再生し、弾き直しで1点')
     b.close()
 assert not errors, errors
 print('\n'.join(ok)); print('pageerror:', errors)

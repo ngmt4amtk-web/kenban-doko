@@ -1,5 +1,8 @@
 const MISS = [
-  {at: 0, length: 0.105, volume: 0.23, fromHz: 420, toHz: 95, noise: 0.83}
+  {at: 0, length: 0.084, volume: 0.19, fromHz: 515, toHz: 385,
+    noise: 0.12, attackTime: 0.002, falloff: 5},
+  {at: 0, length: 0.026, volume: 0.075, fromHz: 965, toHz: 680,
+    noise: 0.28, attackTime: 0.001, falloff: 4}
 ];
 
 const FINISH = [
@@ -18,22 +21,27 @@ const PERFECT = [
 ];
 
 function correctBursts(strength, accent) {
+  // ひとつの打音に、ガラスの高い響きを重ねる。節目ではその余韻を伸ばす。
   const bursts = [
-    {at: 0, length: 0.075 + strength * 0.001, volume: 0.38 + strength * 0.005,
-      fromHz: 940 + strength * 29, toHz: 180, noise: 0.38},
-    {at: 0.016, length: 0.065 + strength * 0.0015, volume: 0.19 + strength * 0.005,
-      fromHz: 730, toHz: 2580 + strength * 80, noise: 0.46}
+    {at: 0, length: 0.026, volume: 0.092, fromHz: 1050, toHz: 620,
+      noise: 0.29, attackTime: 0.001, falloff: 4},
+    {at: 0, length: 0.08 + strength * 0.001 + accent * 0.023, volume: 0.22 + strength * 0.001,
+      fromHz: 1750 + strength * 10, toHz: 1540 + strength * 9,
+      noise: 0.045, attackTime: 0.0018, falloff: 3},
+    {at: 0, length: 0.048 + strength * 0.001 + accent * 0.043, volume: 0.085 + accent * 0.018,
+      fromHz: 2870 + strength * 26, toHz: 2550 + strength * 19,
+      noise: 0.055, attackTime: 0.0015, falloff: 3.4}
   ];
   if (accent) bursts.push(
-    {at: 0.041, length: 0.073 + accent * 0.009, volume: 0.13 + accent * 0.035,
-      fromHz: 2580, toHz: 6150, noise: 0.48},
-    {at: 0.082 + accent * 0.004, length: 0.077 + accent * 0.01, volume: 0.1 + accent * 0.035,
-      fromHz: 5700, toHz: 1300, noise: 0.68}
+    {at: 0, length: 0.052 + accent * 0.047, volume: 0.027 + accent * 0.012,
+      fromHz: 4670, toHz: 3950, noise: 0.08, attackTime: 0.003, falloff: 3.8}
   );
   return bursts;
 }
 
-function mixBurst(samples, sampleRate, {at, length, volume, fromHz, toHz, noise}) {
+function mixBurst(samples, sampleRate, {
+  at, length, volume, fromHz, toHz, noise, attackTime = 0.003, falloff = 2
+}) {
   const first = Math.floor(at * sampleRate);
   const frames = Math.min(Math.floor(length * sampleRate), samples.length - first);
   const sweep = (toHz / fromHz) ** (1 / frames);
@@ -46,8 +54,8 @@ function mixBurst(samples, sampleRate, {at, length, volume, fromHz, toHz, noise}
     softNoise += (whiteNoise - softNoise) * 0.12;
     const hiss = softNoise + (whiteNoise - softNoise) * brightness;
     const wave = (1 - noise) * Math.sin(phase) + noise * hiss;
-    const attack = Math.min(1, frame / (sampleRate * 0.003));
-    const decay = (1 - frame / frames) ** 2;
+    const attack = Math.min(1, frame / (sampleRate * attackTime));
+    const decay = (1 - frame / frames) ** falloff;
     samples[first + frame] += wave * volume * attack * decay;
     phase += 2 * Math.PI * frequency / sampleRate;
     frequency *= sweep;
@@ -72,6 +80,7 @@ export function createSound() {
       const Audio = globalThis.window?.AudioContext || globalThis.window?.webkitAudioContext;
       if (!audio && Audio) audio = new Audio();
       if (audio?.state === 'suspended') audio.resume().catch(() => {});
+      return audio;
     } catch {
       // オーディオ機能が使えない環境でもゲームを続ける。
     }
@@ -106,7 +115,7 @@ export function createSound() {
         const sampleRate = audio.sampleRate;
         buffer = audio.createBuffer(1, Math.floor(duration * sampleRate), sampleRate);
         const samples = buffer.getChannelData(0);
-        // 短い周波数の変化とノイズの粒を、ひとつの効果音に重ねる。
+        // それぞれの響きをひとつの効果音に重ねる。
         for (const burst of bursts) mixBurst(samples, sampleRate, burst);
         effects.set(key, buffer);
       }

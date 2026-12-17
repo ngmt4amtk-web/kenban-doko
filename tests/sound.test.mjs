@@ -79,7 +79,7 @@ test('正解と誤答は1回だけ鳴り、停止までの秒数を同期で知�
     {ok: true, combo: 5, limit: 0.22},
     {ok: true, combo: 10, limit: 0.22},
     {ok: true, combo: 25, limit: 0.22},
-    {ok: false, combo: 5, limit: 0.115}
+    {ok: false, combo: 5, limit: 0.09}
   ]) {
     const durations = [];
     const previousCount = contexts[0]?.sources.length ?? 0;
@@ -99,6 +99,31 @@ test('正解と誤答は1回だけ鳴り、停止までの秒数を同期で知�
   }
 });
 
+test('正解音は高く澄み、誤答音は低く控えめに鳴る', t => {
+  const {sound, contexts} = harness(t);
+  const measure = ok => {
+    sound.effect(ok);
+    const {sampleRate, sources} = contexts[0];
+    const samples = sources.at(-1).buffer.getChannelData(0);
+    const attackFrames = Math.floor(sampleRate * 0.03);
+    let energy = 0;
+    let differenceEnergy = 0;
+    let peak = 0;
+    for (let i = 1; i < attackFrames; i++) {
+      energy += samples[i] ** 2;
+      differenceEnergy += (samples[i] - samples[i - 1]) ** 2;
+      peak = Math.max(peak, Math.abs(samples[i]));
+    }
+    // 高い音ほど、隣り合うサンプルの変化が大きい。
+    return {peak, brightness: differenceEnergy / energy};
+  };
+  const correct = measure(true);
+  const miss = measure(false);
+  assert.ok(correct.brightness > miss.brightness * 3);
+  assert.ok(correct.peak > 0.15 && correct.peak < 0.45);
+  assert.ok(miss.peak > 0.1 && miss.peak < correct.peak);
+});
+
 test('連続正解で効果音が変わり、節目の正解は直前より長く弾ける', t => {
   const {sound, contexts} = harness(t);
   const duration = combo => {
@@ -115,6 +140,8 @@ test('連続正解で効果音が変わり、節目の正解は直前より長�
   assert.ok(duration(5) > duration(6));
   assert.ok(duration(10) > duration(11));
   assert.ok(duration(15) > duration(16));
+  assert.ok(duration(5) > duration(3));
+  assert.ok(duration(10) > duration(5));
 });
 
 test('終了音は1回だけ鳴って0.65秒以内に止まり、パーフェクトだと長く鳴る', t => {

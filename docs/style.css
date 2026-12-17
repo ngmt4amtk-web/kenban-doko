@@ -216,7 +216,13 @@ button:focus-visible {
 
 .level-heading h2 { font-size: clamp(1rem, 3.4vw, 1.28rem); margin: 0; }
 
-#effects {
+.sound-options {
+  display: flex;
+  gap: 6px;
+}
+
+.sound-options button {
+  white-space: nowrap;
   font-size: .78rem;
   border-radius: 20px;
   background: white;
@@ -225,10 +231,15 @@ button:focus-visible {
   padding: 7px 12px;
 }
 
-#effects[aria-pressed="true"] {
+.sound-options button[aria-pressed="true"] {
   color: #005b57;
   background: #c2f6e5;
   border-color: var(--sea);
+}
+
+@media (max-width: 430px) {
+  .level-heading h2 span { display: none; }
+  .sound-options button { font-size: .74rem; padding: 9px 8px; }
 }
 
 .levels {
@@ -295,6 +306,9 @@ button:focus-visible {
   font-size: .7rem;
   color: #5c6170;
 }
+
+.credit a { color: inherit; }
+.credit + .credit { font-size: .61rem; }
 
 .game {
   display: flex;
@@ -496,6 +510,13 @@ button:focus-visible {
   animation: flash .25s 4 alternate;
 }
 
+.keyboard .key.example {
+  animation: none;
+  color: var(--ink);
+  background: #9deed4;
+  box-shadow: inset 0 0 0 3px var(--sea);
+}
+
 .key .mark {
   position: absolute;
   bottom: 14px;
@@ -512,8 +533,19 @@ button:focus-visible {
   padding: 0;
 }
 
+.mark small {
+  display: block;
+  font-size: .86em;
+  margin-bottom: 2px;
+}
+
 @media (max-width: 600px) {
   .level-4 .mark, .level-3 .mark { font-size: 9px; }
+  .level-4 .mark small, .level-3 .mark small {
+    writing-mode: vertical-rl;
+    margin: 0 auto 4px;
+    font-size: 10px;
+  }
   .level-5 .key.black .mark { font-size: clamp(8px, 2.4vw, 12px); }
 }
 

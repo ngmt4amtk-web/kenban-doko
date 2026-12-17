@@ -63,16 +63,27 @@ class Arcade(unittest.TestCase):
       cls.server.terminate()
       cls.server.wait()
 
-  def page(self, delayed=False):
+  def page(self, delayed=False, query='', monitor=False):
     context = self.browser.new_context(permissions=['microphone'])
     self.addCleanup(context.close)
     context.add_init_script(INJECT_MIC + ('\nwindow.delayMic = true;' if delayed else ''))
+    if monitor:
+      context.add_init_script('''
+        window.soundStarts = [];
+        for (const type of [AudioBufferSourceNode, OscillatorNode]) {
+          const start = type.prototype.start;
+          type.prototype.start = function(...args) {
+            window.soundStarts.push(performance.now());
+            return start.apply(this, args);
+          };
+        }
+      ''')
     page = context.new_page()
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))
     self.addCleanup(lambda: self.assertEqual(errors, []))
     page.clock.install()
-    page.goto(self.url + ('&' if '?' in self.url else '?') + 'test=1')
+    page.goto(self.url + ('&' if '?' in self.url else '?') + 'test=1' + query)
     return page
 
   def start_timed(self, page):
@@ -174,6 +185,67 @@ class Arcade(unittest.TestCase):
     self.assertFalse(page.locator('.result').is_visible())
     page.clock.run_for(1500)
     self.assertTrue(page.locator('.result').is_visible())
+
+  def test_guide_after_wrong_note_and_resume(self):
+    page = self.page(query='&q=60', monitor=True)
+    self.assertEqual(page.locator('#guide').get_attribute('aria-pressed'), 'true')
+    page.locator('#effects').click()
+    page.locator('[data-level="0"]').click()
+    page.wait_for_function('window.__kenban.ready')
+    self.note(page, 62)
+    self.assertEqual(page.evaluate('window.__kenban.mistakes'), 1)
+    page.clock.run_for(300)
+    self.assertEqual(page.evaluate('window.soundStarts.length'), 0)
+    page.clock.run_for(180)
+    self.assertEqual(page.evaluate('window.soundStarts.length'), 1)
+    # Simulate the mic picking up the speaker only once the example has begun.
+    page.evaluate('window.testNote = 60')
+    self.assertIn('おてほん', page.locator('#mic-status').inner_text())
+    self.assertEqual(page.evaluate('window.__kenban.score'), 0)
+    page.clock.run_for(350)
+    self.assertEqual(page.evaluate('window.__kenban.score'), 0)
+    page.evaluate('window.testNote = null')
+    page.clock.run_for(400)
+    self.note(page, 60)
+    self.assertEqual(page.evaluate('window.__kenban.score'), 1)
+    page.clock.run_for(800)
+    self.assertEqual(page.evaluate('window.soundStarts.length'), 1)
+
+  def test_guide_cancel_and_disable(self):
+    for action in ('correct', 'just_in_time', 'off', 'home'):
+      with self.subTest(action=action):
+        page = self.page(query='&q=60', monitor=True)
+        page.locator('#effects').click()
+        if action == 'off':
+          page.locator('#guide').click()
+        page.locator('[data-level="0"]').click()
+        page.wait_for_function('window.__kenban.ready')
+        self.note(page, 62)
+        self.assertEqual(page.evaluate('window.__kenban.mistakes'), 1)
+        if action in ('correct', 'just_in_time'):
+          if action == 'just_in_time':
+            # The right note begins just before the guide is due, while it is still being verified.
+            page.clock.run_for(360)
+          self.note(page, 60)
+          self.assertEqual(page.evaluate('window.__kenban.score'), 1)
+        elif action == 'home':
+          page.locator('#home').click()
+        page.clock.run_for(1500)
+        self.assertEqual(page.evaluate('window.soundStarts.length'), 0)
+
+  def test_octave_guide_and_pitch_names(self):
+    for target, level, label in [(72, 1, 'たかいド'), (57, 2, 'ひくいラ')]:
+      with self.subTest(target=target):
+        page = self.page(query=f'&q={target}', monitor=True)
+        page.locator('#effects').click()
+        page.locator(f'[data-level="{level}"]').click()
+        page.wait_for_function('window.__kenban.ready')
+        self.assertEqual(page.locator('.prefix').inner_text() + page.locator('.note').inner_text(), label)
+        self.note(page, target - 12 if target == 72 else target + 12)
+        self.assertEqual(page.evaluate('window.__kenban.mistakes'), 0)
+        page.clock.run_for(650)
+        self.assertEqual(page.evaluate('window.soundStarts.length'), 1)
+        self.assertIn('おてほん', page.locator('#mic-status').inner_text())
 
 
 if __name__ == '__main__':

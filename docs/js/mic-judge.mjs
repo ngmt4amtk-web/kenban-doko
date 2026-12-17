@@ -81,6 +81,10 @@ export function createMicJudge({hold = 120, conf = 0.22, minRms = 0.0035} = {}) 
       return result;
     },
 
+    hearing(midi) {
+      return candidate !== null && Math.round(69 + 12 * Math.log2(candidate.freq / 440)) === midi;
+    },
+
     muteUntil(time) {
       mutedUntil = Math.max(mutedUntil, time);
       candidate = null;
